@@ -16,6 +16,7 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
   const [assignSearchQuery, setAssignSearchQuery] = useState('');
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [agentLeadCounts, setAgentLeadCounts] = useState({});
+  const [agentTotalLeadCounts, setAgentTotalLeadCounts] = useState({});
   const [assignLoadingManagerId, setAssignLoadingManagerId] = useState(null);
   // Team filter tabs: 'active' | 'itinerary' | 'former'
   const [teamFilter, setTeamFilter] = useState('active');
@@ -36,6 +37,7 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
         if (res.ok) {
           const data = await res.json();
           setAgentLeadCounts(data.agentCounts || {});
+          setAgentTotalLeadCounts(data.agentTotalCounts || {});
         }
       } catch (err) {
         console.error('Error fetching lead counts:', err);
@@ -94,8 +96,8 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
       // Active Employees: status Active and NOT itinerary
       matchesTab = status === 'Active' && !isItinerary;
     } else if (teamFilter === 'itinerary') {
-      // Itinerary Team: isItinerary flag set (any status)
-      matchesTab = isItinerary;
+      // Itinerary Team: status Active and isItinerary flag set
+      matchesTab = status === 'Active' && isItinerary;
     } else if (teamFilter === 'former') {
       // Former/Inactive: status is Inactive or Former Employee
       matchesTab = status === 'Inactive' || status === 'Former Employee';
@@ -204,8 +206,10 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
 
   const renderAgentCard = (agent, isPendingView = false) => {
     const agId = String(agent.id || agent._id || '');
-    const count = agentLeadCounts[agId] || agentLeadCounts[agent.id] || agentLeadCounts[agent._id] || 0;
     const status = agent.status || 'Active';
+    const isFormerOrInactive = status === 'Inactive' || status === 'Former Employee';
+    const countMap = isFormerOrInactive ? agentTotalLeadCounts : agentLeadCounts;
+    const count = countMap[agId] || countMap[agent.id] || countMap[agent._id] || 0;
 
     if (isPendingView) {
       return (
@@ -350,8 +354,11 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
                 {managersList.map(manager => {
                   const teamMembers = agents.filter(a => a.managerId === manager.id || a.managerId === manager._id);
                   const teamCount = teamMembers.length;
-                  const count = agentLeadCounts[manager.id] || 0;
                   const status = manager.status || 'Active';
+                  const isFormerOrInactive = status === 'Inactive' || status === 'Former Employee';
+                  const countMap = isFormerOrInactive ? agentTotalLeadCounts : agentLeadCounts;
+                  const mgrId = String(manager.id || manager._id || '');
+                  const count = countMap[mgrId] || countMap[manager.id] || countMap[manager._id] || 0;
                   return (
                     <div key={manager.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-violet-50/50 dark:bg-violet-950/20 rounded-xl border border-violet-200/60 dark:border-violet-900/40 gap-4 shadow-sm hover:shadow-md transition-all group">
                       <div className="flex items-center space-x-3 sm:space-x-4 min-w-0 flex-1">
@@ -474,7 +481,7 @@ export default function AgentsList({ agents = [], leads = [], updateAgentStatus,
                   <span className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
                     teamFilter === 'itinerary' ? 'bg-white/25 text-white' : 'bg-gray-100 dark:bg-slate-700 text-gray-500 dark:text-slate-400'
                   }`}>
-                    {baseTeamList.filter(a => !!(a.isItinerary || a.role === 'itinerary')).length}
+                    {baseTeamList.filter(a => (a.status || 'Active') === 'Active' && !!(a.isItinerary || a.role === 'itinerary')).length}
                   </span>
                 </button>
 

@@ -369,6 +369,14 @@ async function processSingleLead(data) {
     agentIds: [],
     labels: [],
     status: 'Fresh Leads',
+    statusHistory: [
+      {
+        fromStatus: null,
+        toStatus: 'Fresh Leads',
+        changedBy: { id: '', name: 'Google Sheets Webhook' },
+        changedAt: new Date()
+      }
+    ],
     leadLevel: parseLeadLevel(leadLevel) || parseLeadLevel(leavingWhen) || null,
     peopleTravellingLevel: parsePeopleTravellingLevel(peopleTravellingLevel) ||
       parsePeopleTravellingLevel(numberOfPeople) ||
