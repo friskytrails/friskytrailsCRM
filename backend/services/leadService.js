@@ -10,6 +10,23 @@ const crypto = require('crypto');
 const { generateBookingId, generatePaymentId } = require('../controllers/bookingController');
 
 // ---------------------------------------------------------------------------
+const STATUS_HISTORY_LIMIT = 15;
+
+/**
+ * Build a status history entry for atomic $push into Lead.statusHistory.
+ */
+function buildStatusHistoryEntry(fromStatus, toStatus, user) {
+  return {
+    fromStatus: fromStatus ?? null,
+    toStatus,
+    changedBy: {
+      id: user && (user.userId || user.id) ? String(user.userId || user.id) : '',
+      name: (user && user.name) ? String(user.name) : 'System'
+    },
+    changedAt: new Date()
+  };
+}
+
 // In-memory TTL cache for getLeadCounts aggregation results.
 // The $facet aggregation is the most expensive query in the app. Since counts
 // only change when leads are created, assigned, or status-changed, a 30-second
@@ -270,7 +287,7 @@ async function getLeads(agentIdCondition = undefined, options = {}) {
   // If pagination is disabled (used by mobile app), return lead documents without heavy secondary DB stitching
   if (pagination === false) {
     const rawLeads = await Lead.Model.find(query)
-      .select('-notes -trips -bookingDetails')
+      .select('-notes -trips -bookingDetails -statusHistory')
       .sort(sortOrder)
       .lean();
     return rawLeads.map(formatDoc);
@@ -278,7 +295,7 @@ async function getLeads(agentIdCondition = undefined, options = {}) {
 
   const [leads, totalCount] = await Promise.all([
     Lead.Model.find(query)
-      .select('-notes -callLogs -trips -booking -bookingDetails')
+      .select('-notes -callLogs -trips -booking -bookingDetails -statusHistory')
       .sort(sortOrder)
       .skip(skip)
       .limit(parsedLimit)
@@ -351,6 +368,11 @@ async function getLeadCounts(agentIdCondition = undefined, options = {}) {
           { $unwind: '$agentIds' },
           { $group: { _id: '$agentIds', count: { $sum: 1 } } }
         ],
+        agentTotalCounts: [
+          { $match: { agentIds: { $exists: true, $ne: [] } } },
+          { $unwind: '$agentIds' },
+          { $group: { _id: '$agentIds', count: { $sum: 1 } } }
+        ],
         levelCounts: [
           { $match: { status: { $nin: inactiveStatuses } } },
           { $group: { _id: '$leadLevel', count: { $sum: 1 } } }
@@ -419,6 +441,13 @@ async function getLeadCounts(agentIdCondition = undefined, options = {}) {
     }
   });
 
+  const agentTotalCounts = {};
+  (facetResult?.agentTotalCounts || []).forEach(({ _id, count }) => {
+    if (_id !== null && _id !== undefined) {
+      agentTotalCounts[String(_id)] = count;
+    }
+  });
+
   const totalCount = facetResult?.totalCount?.[0]?.count || 0;
   const activeCount = facetResult?.activeCount?.[0]?.count || 0;
   const unassignedCount = facetResult?.unassignedCount?.[0]?.count || 0;
@@ -433,7 +462,8 @@ async function getLeadCounts(agentIdCondition = undefined, options = {}) {
     scopedProductCounts,
     levelCounts,
     scopedLevelCounts,
-    agentCounts
+    agentCounts,
+    agentTotalCounts
   };
 
   _setCachedCounts(cacheKey, result);
@@ -494,6 +524,12 @@ async function createLead(name, phone, age, origin, destination, leadSource, mai
     leadLevel: normalizedLevel,
     agentIds: [],
     notes: [],
+    statusHistory: [
+      buildStatusHistoryEntry(null, 'Fresh Leads', createdByUser ? {
+        userId: createdByUser.userId,
+        name: createdBy.name || createdByUser.name || 'Agent'
+      } : null)
+    ],
     createdBy
   };
 
@@ -841,7 +877,7 @@ async function updateReminder(id, reminderDate, agentIdCondition) {
   return await getLeadById(id, agentIdCondition);
 }
 
-async function updateStatus(id, status, agentIdCondition) {
+async function updateStatus(id, status, agentIdCondition, changedByUser = null) {
   _invalidateCountsCache();
   let validStatuses = [
     'Fresh Leads', 'Interested Leads', 'Pre Prospect Leads', 'Prospect Leads', 
@@ -861,14 +897,31 @@ async function updateStatus(id, status, agentIdCondition) {
   if (!trimmedStatus || !validStatuses.includes(trimmedStatus)) {
     throw new Error(`Invalid status. Must be one of: ${validStatuses.join(', ')}`);
   }
-  const result = await Lead.updateLead(id, { status: trimmedStatus }, agentIdCondition);
+
+  const existingLead = await Lead.findById(id);
+  if (!existingLead) {
+    throw new Error("Lead not found or unauthorized");
+  }
+
+  const updateData = { status: trimmedStatus };
+  const currentStatus = existingLead.status || 'Fresh Leads';
+  if (currentStatus !== trimmedStatus) {
+    updateData.$push = {
+      statusHistory: {
+        $each: [buildStatusHistoryEntry(currentStatus, trimmedStatus, changedByUser)],
+        $slice: -STATUS_HISTORY_LIMIT
+      }
+    };
+  }
+
+  const result = await Lead.updateLead(id, updateData, agentIdCondition);
   if (!result) {
     throw new Error("Lead not found or unauthorized");
   }
   return await getLeadById(id, agentIdCondition);
 }
 
-async function bookLead(id, bookingDetails, agentIdCondition) {
+async function bookLead(id, bookingDetails, agentIdCondition, changedByUser = null) {
   _invalidateCountsCache();
   const existingLead = await Lead.findById(id);
   if (!existingLead) {
@@ -1007,6 +1060,15 @@ async function bookLead(id, bookingDetails, agentIdCondition) {
   const updateData = {
     status: 'Booked'
   };
+
+  if (existingLead.status !== 'Booked') {
+    updateData.$push = {
+      statusHistory: {
+        $each: [buildStatusHistoryEntry(existingLead.status || 'Fresh Leads', 'Booked', changedByUser)],
+        $slice: -STATUS_HISTORY_LIMIT
+      }
+    };
+  }
 
   if (fullName) updateData.name = fullName;
   if (packageName) updateData.product = packageName;
@@ -1342,5 +1404,7 @@ module.exports = {
   updatePeopleTravellingLevel,
   bookLead,
   updateBooking,
-  invalidateCountsCache: _invalidateCountsCache
+  invalidateCountsCache: _invalidateCountsCache,
+  buildStatusHistoryEntry,
+  STATUS_HISTORY_LIMIT
 };

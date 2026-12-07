@@ -45,6 +45,25 @@ const CallLogSchema = new mongoose.Schema({
   }
 });
 
+const StatusHistorySchema = new mongoose.Schema({
+  fromStatus: {
+    type: String,
+    default: null
+  },
+  toStatus: {
+    type: String,
+    required: true
+  },
+  changedBy: {
+    id: { type: String, default: '' },
+    name: { type: String, default: 'System' }
+  },
+  changedAt: {
+    type: Date,
+    default: Date.now
+  }
+}, { _id: false });
+
 const LeadSchema = new mongoose.Schema({
   leadId: {
     type: Number,
@@ -125,6 +144,10 @@ const LeadSchema = new mongoose.Schema({
   status: {
     type: String,
     default: 'Fresh Leads'
+  },
+  statusHistory: {
+    type: [StatusHistorySchema],
+    default: []
   },
   leadLevel: {
     type: String,

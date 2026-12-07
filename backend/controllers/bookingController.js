@@ -249,9 +249,19 @@ async function createBooking(req, res) {
     let leadSyncStatus = 'Not Attempted';
     if (targetLead) {
       const wasBooked = targetLead.status === 'Booked';
+      const { buildStatusHistoryEntry, STATUS_HISTORY_LIMIT } = require('../services/leadService');
+      const leadUpdate = { $set: { status: 'Booked' } };
+      if (!wasBooked) {
+        leadUpdate.$push = {
+          statusHistory: {
+            $each: [buildStatusHistoryEntry(targetLead.status || 'Fresh Leads', 'Booked', req.user)],
+            $slice: -STATUS_HISTORY_LIMIT
+          }
+        };
+      }
       const syncedLead = await Lead.Model.findByIdAndUpdate(
         targetLead._id,
-        { $set: { status: 'Booked' } },
+        leadUpdate,
         { returnDocument: 'after' }
       );
       if (syncedLead) {

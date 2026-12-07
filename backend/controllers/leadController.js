@@ -247,7 +247,7 @@ async function updateStatus(req, res) {
       return res.status(403).json({ error: "Forbidden: Itinerary Team members cannot mark leads as Booked" });
     }
     const agentIdCondition = await getAgentIdCondition(req.user);
-    const result = await leadService.updateStatus(id, status, agentIdCondition);
+    const result = await leadService.updateStatus(id, status, agentIdCondition, req.user);
     if (req.user.isItinerary) {
       return res.json(sanitizeLeadForItinerary(result));
     }
@@ -266,7 +266,7 @@ async function bookLead(req, res) {
     const { id } = req.params;
     const { bookingDetails } = req.body;
     const agentIdCondition = await getAgentIdCondition(req.user);
-    const result = await leadService.bookLead(id, bookingDetails, agentIdCondition);
+    const result = await leadService.bookLead(id, bookingDetails, agentIdCondition, req.user);
     res.json(result);
   } catch (error) {
     if (error.message === "Lead not found or unauthorized") {
